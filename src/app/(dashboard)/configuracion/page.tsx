@@ -83,6 +83,9 @@ export default function ConfiguracionPage() {
       toast.error('Ingresa un monto positivo con máximo dos decimales.'); return;
     }
     if (controlledCapital) {
+      if (nuevaInyeccion.observaciones.trim() && nuevaInyeccion.observaciones.trim().length < 4) {
+        toast.error('Escribe al menos cuatro caracteres en Origen / Observaciones.'); return;
+      }
       if (injectionReference.trim().length < 3 || !confirmedReceived) {
         toast.error('Ingresa la referencia y confirma que recibiste el dinero.'); return;
       }
@@ -99,8 +102,9 @@ export default function ConfiguracionPage() {
         window.dispatchEvent(new Event('finova-capital-updated'));
         toast.success('Capital propio registrado e ingresado a caja.');
         const { doc, getDoc } = await import('firebase/firestore');
-        const snap = await getDoc(doc(db, 'empresas', userData!.empresaId));
-        if (snap.exists()) setEmpresaData(previous => ({ ...previous, ...snap.data() }));
+        const snap = await getDoc(doc(db, 'empresas', userData!.empresaId)).catch(() => null);
+        if (!snap) toast.info('El aporte quedó registrado. Actualiza la pantalla para consultar el saldo.');
+        if (snap?.exists()) setEmpresaData(previous => ({ ...previous, ...snap.data() }));
       } catch (error) { toast.error(error instanceof Error ? error.message : 'No se pudo registrar el aporte.'); }
       finally { injectionLock.current = false; setInjecting(false); }
       return;
