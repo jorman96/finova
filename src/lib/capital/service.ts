@@ -51,7 +51,12 @@ export function capitalService(db: Firestore) {
         positive(command.cents);
         if (!command.confirmedReceived || !command.reason.trim() || !command.reference.trim()) throw new CapitalError('Confirma la recepción real y la referencia del aporte.');
         const injection = { id: opId, monto: dollars(command.cents), fecha: day + 'T12:00:00.000Z', observaciones: command.reason.trim(), registradoPor: profile.nombre || actor.uid };
-        tx.update(companySnap.ref, { inyeccionesCapital: [...(company.inyeccionesCapital || []), injection] });
+        tx.update(companySnap.ref, {
+          inyeccionesCapital: [...(company.inyeccionesCapital || []), injection],
+          bitacoraCapital: [{ id: opId, tipo: 'inyeccion', monto: injection.monto, fecha: injection.fecha,
+            motivo: injection.observaciones, registradoPor: injection.registradoPor,
+            usuarioEmail: profile.email || '', usuarioRol: profile.rol, inyeccionIdRef: opId }, ...(company.bitacoraCapital || [])],
+        });
         tx.create(base.collection('contributions').doc(opId), { ...meta, amount: command.cents, reason: command.reason, reference: command.reference, returned: false });
       } else if (command.type === 'returnContribution') {
         const original = await tx.get(base.collection('contributions').doc(safeId(command.contributionId))), c = original.data();

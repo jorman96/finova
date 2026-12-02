@@ -2,28 +2,36 @@
 
 import { useMemo } from "react";
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { format, parseISO } from "date-fns";
+import { format } from "date-fns";
 import { es } from "date-fns/locale";
+
+import { businessDate } from "@/lib/business-date";
 
 interface PagosChartProps {
   data: any[];
+  timeZone?: string;
 }
 
-export function PagosChart({ data }: PagosChartProps) {
+export function PagosChart({ data, timeZone }: PagosChartProps) {
   const chartData = useMemo(() => {
     if (!data || data.length === 0) return [];
 
     // Agrupar por fecha (día)
     const grouped = data.reduce((acc: any, pago) => {
-      if (!pago.fecha) return acc;
-      
-      const dateObj = pago.fecha.toDate ? pago.fecha.toDate() : new Date(pago.fecha);
-      const dateStr = format(dateObj, "yyyy-MM-dd");
+      if (pago.anulado) return acc;
+      const input = pago.fechaStr || pago.fecha;
+      if (!input) return acc;
+      const dateValue = input.toDate ? input.toDate() : new Date(input);
+      if (Number.isNaN(dateValue.getTime())) return acc;
+      const dateStr = typeof input === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(input) ? input : businessDate(dateValue, timeZone);
+      const dateObj = new Date(dateStr + 'T12:00:00');
+      const monto = Number(pago.monto);
+      if (!Number.isFinite(monto)) return acc;
       
       if (!acc[dateStr]) {
         acc[dateStr] = { dateStr, dateObj, monto: 0 };
       }
-      acc[dateStr].monto += pago.monto;
+      acc[dateStr].monto = Math.round((acc[dateStr].monto + monto) * 100) / 100;
       return acc;
     }, {});
 
@@ -37,12 +45,12 @@ export function PagosChart({ data }: PagosChartProps) {
       name: format(item.dateObj, "dd MMM", { locale: es }),
       Recaudado: item.monto,
     }));
-  }, [data]);
+  }, [data, timeZone]);
 
   if (chartData.length === 0) {
     return (
       <div className="h-[300px] flex items-center justify-center text-muted-foreground bg-muted/10 rounded-md">
-        No hay datos suficientes para graficar.
+        No hay cobros en el período seleccionado. Selecciona Histórico para consultar los cobros anteriores.
       </div>
     );
   }
@@ -60,29 +68,31 @@ export function PagosChart({ data }: PagosChartProps) {
               <stop offset="95%" stopColor="var(--primary)" stopOpacity={0} />
             </linearGradient>
           </defs>
-          <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="hsl(var(--muted-foreground)/0.2)" />
+          <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--border)" />
           <XAxis 
             dataKey="name" 
-            tick={{ fill: 'hsl(var(--muted-foreground))', fontSize: 12 }} 
+            tick={{ fill: 'var(--muted-foreground)', fontSize: 12 }}
             tickLine={false}
             axisLine={false}
             dy={10}
           />
           <YAxis 
             tickFormatter={(value) => `$${value}`}
-            tick={{ fill: 'hsl(var(--muted-foreground))', fontSize: 12 }}
+            tick={{ fill: 'var(--muted-foreground)', fontSize: 12 }}
             tickLine={false}
             axisLine={false}
           />
           <Tooltip 
             formatter={(value: any) => [`$${Number(value || 0).toFixed(2)}`, "Recaudado"]}
-            contentStyle={{ borderRadius: '8px', border: '1px solid hsl(var(--border))', backgroundColor: 'hsl(var(--background))' }}
+            contentStyle={{ borderRadius: '8px', border: '1px solid var(--border)', backgroundColor: 'var(--background)' }}
           />
           <Area 
             type="monotone" 
             dataKey="Recaudado" 
             stroke="var(--primary)" 
             strokeWidth={3}
+            dot={{ r: 4, fill: "var(--primary)" }}
+            isAnimationActive={false}
             fillOpacity={1} 
             fill="url(#colorRecaudado)" 
           />

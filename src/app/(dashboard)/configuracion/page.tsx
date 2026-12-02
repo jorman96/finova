@@ -5,7 +5,7 @@ import { ProfileForm } from '@/components/configuracion/ProfileForm';
 import Link from 'next/link';
 import { UserAccessDialog } from "@/components/configuracion/UserAccessDialog";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle, CardFooter } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -35,7 +35,7 @@ export default function ConfiguracionPage() {
   const [capitalReady, setCapitalReady] = useState(process.env.NEXT_PUBLIC_CAPITAL_PAYMENTS_ENABLED !== 'true');
   const [loadedEmpresaId, setLoadedEmpresaId] = useState(''), [empresaError, setEmpresaError] = useState('');
   useEffect(() => {
-    if (process.env.NEXT_PUBLIC_CAPITAL_PAYMENTS_ENABLED !== 'true') return;
+    if (process.env.NEXT_PUBLIC_CAPITAL_PAYMENTS_ENABLED !== 'true' || !userData?.empresaId) return;
     let active = true;
     apiPost<{ enabled: boolean }>('/api/capital/summary', {}).then(v => { if (active) { setControlledCapital(v.enabled); setCapitalReady(true); } }).catch(() => { if (active) setEmpresaError('No se pudo comprobar el control de capital. Reintenta antes de modificar la configuración.'); });
     return () => { active = false; };
@@ -52,6 +52,11 @@ export default function ConfiguracionPage() {
   });
   const [nuevaInyeccion, setNuevaInyeccion] = useState({ monto: 0, observaciones: "" });
   const [isInyeccionModalOpen, setIsInyeccionModalOpen] = useState(false);
+  const [injecting, setInjecting] = useState(false);
+  const injectionLock = useRef(false);
+  const injectionKey = useRef<{ fingerprint: string; key: string } | null>(null);
+  const [injectionReference, setInjectionReference] = useState('');
+  const [confirmedReceived, setConfirmedReceived] = useState(false);
   const [vistaCapitalTab, setVistaCapitalTab] = useState<'inyecciones' | 'bitacora'>('inyecciones');
   const [inyeccionARevertir, setInyeccionARevertir] = useState<InyeccionCapital | null>(null);
   const [isRevertModalOpen, setIsRevertModalOpen] = useState(false);
@@ -72,7 +77,34 @@ export default function ConfiguracionPage() {
   };
 
   const handleInyectarCapital = async () => {
-    if (controlledCapital) { toast.info('Registra el aporte recibido desde Pagos de capital para conservar su comprobante y auditoría.'); return; }
+    if (injectionLock.current) return;
+    const cents = Math.round(nuevaInyeccion.monto * 100);
+    if (!Number.isSafeInteger(cents) || cents <= 0 || Math.abs(nuevaInyeccion.monto * 100 - cents) > 0.000001) {
+      toast.error('Ingresa un monto positivo con máximo dos decimales.'); return;
+    }
+    if (controlledCapital) {
+      if (injectionReference.trim().length < 3 || !confirmedReceived) {
+        toast.error('Ingresa la referencia y confirma que recibiste el dinero.'); return;
+      }
+      injectionLock.current = true; setInjecting(true);
+      const fingerprint = JSON.stringify([cents, nuevaInyeccion.observaciones.trim(), injectionReference.trim()]);
+      if (injectionKey.current?.fingerprint !== fingerprint) injectionKey.current = { fingerprint, key: crypto.randomUUID() };
+      try {
+        await apiPost('/api/capital/commands', { type: 'contribute', key: injectionKey.current.key, cents,
+          reason: nuevaInyeccion.observaciones.trim() || 'Aporte de capital propio',
+          reference: injectionReference.trim(), confirmedReceived: true });
+        injectionKey.current = null;
+        setIsInyeccionModalOpen(false); setNuevaInyeccion({ monto: 0, observaciones: '' });
+        setInjectionReference(''); setConfirmedReceived(false);
+        window.dispatchEvent(new Event('finova-capital-updated'));
+        toast.success('Capital propio registrado e ingresado a caja.');
+        const { doc, getDoc } = await import('firebase/firestore');
+        const snap = await getDoc(doc(db, 'empresas', userData!.empresaId));
+        if (snap.exists()) setEmpresaData(previous => ({ ...previous, ...snap.data() }));
+      } catch (error) { toast.error(error instanceof Error ? error.message : 'No se pudo registrar el aporte.'); }
+      finally { injectionLock.current = false; setInjecting(false); }
+      return;
+    }
     if (!nuevaInyeccion.monto || nuevaInyeccion.monto <= 0) {
       toast.error("Ingrese un monto válido");
       return;
@@ -308,39 +340,46 @@ export default function ConfiguracionPage() {
                       </div>
                       <div className="flex flex-wrap items-center gap-2">
                         {controlledCapital && <Link className="rounded-lg border px-3 py-2 text-sm underline" href="/capital">Gestionar aportes en Pagos de capital</Link>}
-                        <Button size="sm" variant="outline" disabled={controlledCapital || userData?.rol !== 'dueño' && userData?.rol !== 'superadmin'} onClick={() => setIsInyeccionModalOpen(true)}>
+                        <Button size="sm" variant="outline" type="button" disabled={!capitalReady || userData?.rol !== 'dueño' && userData?.rol !== 'superadmin'} onClick={() => setIsInyeccionModalOpen(true)}>
                           <Plus className="mr-2 h-4 w-4" /> Inyectar Capital
                         </Button>
                       </div>
 
-                      <Dialog open={isInyeccionModalOpen} onOpenChange={setIsInyeccionModalOpen}>
+                      <Dialog open={isInyeccionModalOpen} onOpenChange={open => { if (!injecting) setIsInyeccionModalOpen(open); }}>
                         <DialogContent>
                           <DialogHeader>
                             <DialogTitle>Registrar Inyección de Capital</DialogTitle>
-                            <DialogDescription>Añade nuevos fondos a la caja de la empresa. Este movimiento quedará registrado en la bitácora de auditoría.</DialogDescription>
+                            <DialogDescription>Registra capital propio sin crear un plan de pagos. Añade nuevos fondos a la caja de la empresa. Este movimiento quedará registrado en la bitácora de auditoría.</DialogDescription>
                           </DialogHeader>
                           <div className="space-y-4 py-4">
                             <div className="space-y-2">
-                              <Label>Monto a Inyectar ($)</Label>
+                              <Label htmlFor="injection-amount">Monto a Inyectar ($)</Label>
                               <Input
                                 type="number"
+                                id="injection-amount" min="0.01" step="0.01" disabled={injecting}
                                 placeholder="0.00"
                                 value={nuevaInyeccion.monto || ""}
                                 onChange={e => setNuevaInyeccion({...nuevaInyeccion, monto: parseFloat(e.target.value) || 0})}
                               />
                             </div>
                             <div className="space-y-2">
-                              <Label>Origen / Observaciones</Label>
+                              <Label htmlFor="injection-note">Origen / Observaciones</Label>
                               <Input
-                                placeholder="Ej. Ahorros personales, Préstamo bancario..."
+                                id="injection-note" disabled={injecting} maxLength={240}
+                                placeholder="Ej. Ahorros personales"
                                 value={nuevaInyeccion.observaciones}
                                 onChange={e => setNuevaInyeccion({...nuevaInyeccion, observaciones: e.target.value})}
                               />
                             </div>
                           </div>
+                          {controlledCapital && <div className="space-y-3 pb-4">
+                            <Label htmlFor="injection-reference">Referencia del comprobante</Label>
+                            <Input id="injection-reference" value={injectionReference} maxLength={100} disabled={injecting} onChange={e => setInjectionReference(e.target.value)} placeholder="Ej. Recibo de aporte 001" />
+                            <label className="flex items-start gap-2 text-sm"><input type="checkbox" disabled={injecting} checked={confirmedReceived} onChange={e => setConfirmedReceived(e.target.checked)} />Confirmo que este capital propio ya fue recibido.</label>
+                          </div>}
                           <DialogFooter>
-                            <Button variant="outline" onClick={() => setIsInyeccionModalOpen(false)}>Cancelar</Button>
-                            <Button onClick={handleInyectarCapital}>Registrar e Inyectar</Button>
+                            <Button type="button" variant="outline" disabled={injecting} onClick={() => setIsInyeccionModalOpen(false)}>Cancelar</Button>
+                            <Button type="button" disabled={injecting} onClick={handleInyectarCapital}>{injecting ? 'Registrando…' : 'Registrar e Inyectar'}</Button>
                           </DialogFooter>
                         </DialogContent>
                       </Dialog>

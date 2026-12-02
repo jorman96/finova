@@ -130,6 +130,12 @@ test('new contributions have an explicit receipt and unused returns preserve ori
   const result = await execute(f.actor, c); await execute(f.actor, c);
   const original = (await db.doc('empresas/' + f.actor.empresaId).get()).data().inyeccionesCapital;
   assert.equal(original.length, 2); assert.equal(original[1].monto, 1000);
+  assert.equal((await f.base.collection('agreements').get()).size, 0);
+  assert.equal((await f.base.collection('installments').get()).size, 0);
+  const history = (await db.doc('empresas/' + f.actor.empresaId).get()).data().bitacoraCapital;
+  assert.equal(history.length, 1);
+  assert.equal(history[0].monto, 1000);
+  assert.equal(history[0].inyeccionIdRef, result.id);
   await execute(f.actor, command('returnContribution', { contributionId: result.id, reason: 'Aporte devuelto', reference: 'RET-DEMO', confirmedReturned: true }));
   assert.deepEqual((await db.doc('empresas/' + f.actor.empresaId).get()).data().inyeccionesCapital, original);
   assert.equal((await totals(f)).outflow, 100000);

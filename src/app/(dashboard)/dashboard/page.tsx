@@ -131,7 +131,7 @@ export default function DashboardPage() {
             clienteNombre: pd.clienteNombre || clientesMap.get(pd.clienteId) || 'Cliente Desconocido'
           });
         });
-        setRawPagos(pagos); markReady("Pagos");
+        setRawPagos(pagos.filter(p => !p.anulado)); markReady("Pagos");
       }, loadFailed
     );
 
@@ -620,7 +620,7 @@ export default function DashboardPage() {
             </div>
           </CardHeader>
           <CardContent className="pl-0 pb-2">
-            <PagosChart data={filteredMetrics.pagosFiltrados} />
+            <PagosChart data={filteredMetrics.pagosFiltrados} timeZone={empresaData?.zonaHoraria} />
           </CardContent>
         </Card>
 
